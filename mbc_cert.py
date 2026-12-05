@@ -74,10 +74,51 @@ def certify_blocks(P, blocks):
     S_arr = np.ascontiguousarray(b[:, 0], dtype=np.float64)
     P_arr = np.ascontiguousarray(b[:, 1], dtype=np.float64)
     return float(_LIB.certify_quadratic_factors(arr, len(arr) - 1, S_arr, P_arr, len(b)))
+def _refine_blocks_c99(P_norm, blocks, steps=50):
+    m = len(blocks)
+    norm_P = np.linalg.norm(P_norm)
+    for _ in range(steps):
+        prod = np.array([1.0], dtype=np.float64)
+        for S, P_val in blocks:
+            prod = np.convolve(prod, [1.0, S, P_val])
+        E = P_norm - prod
+        norm_E = np.linalg.norm(E)
+        if norm_E / norm_P < 1e-15:
+            break
+        improved = False
+        for j in range(m):
+            Qj = np.array([1.0], dtype=np.float64)
+            for k in range(m):
+                if k != j:
+                    Qj = np.convolve(Qj, [1.0, blocks[k, 0], blocks[k, 1]])
+            Sj, Pj = blocks[j]
+            Rj = np.array(c_poly_mod_quad_eft(E, Sj, Pj), dtype=np.float64)
+            c1 = np.array(c_poly_mod_quad_eft(np.append(Qj, 0.0), Sj, Pj), dtype=np.float64)
+            c0 = np.array(c_poly_mod_quad_eft(Qj, Sj, Pj), dtype=np.float64)
+            Jj = np.column_stack([c1, c0])
+            A = Jj.T @ Jj + 1e-16 * np.eye(2)
+            rhs = Jj.T @ Rj
+            try:
+                delta, _, _, _ = np.linalg.lstsq(A, rhs, rcond=1e-15)
+            except np.linalg.LinAlgError:
+                continue
+            step = 1.0
+            for _ in range(10):
+                cand = np.convolve(Qj, [1.0, Sj + step * delta[0], Pj + step * delta[1]])
+                cn = np.linalg.norm(P_norm - cand)
+                if np.isfinite(cn) and cn < norm_E:
+                    blocks[j] += step * delta
+                    norm_E = cn
+                    improved = True
+                    break
+                step *= 0.5
+        if not improved:
+            break
+    return blocks
 
 
 def solve_and_certify(P_coeffs, tol=1e-13):
-    """Factorise P(x) en blocs quadratiques réels via C99 Aberth-Ehrlich et certifie en IEEE-754."""
+    """Factorise P(x) en blocs quadratiques réels via C99 Aberth-Ehrlich + polissage EFT et certifie en IEEE-754."""
     P_orig = np.asarray(P_coeffs, dtype=np.float64)
     if len(P_orig) < 2 or abs(P_orig[0]) < 1e-15:
         raise ValueError("Coefficient dominant nul ou degré insuffisant.")
@@ -95,7 +136,7 @@ def solve_and_certify(P_coeffs, tol=1e-13):
     for i in range(n):
         if used[i]:
             continue
-        if abs(z[i].imag) > 1e-6:
+        if abs(z[i].imag) > 1e-2:
             best_j, best_d = -1, np.inf
             target = np.conj(z[i])
             for j in range(i + 1, n):
@@ -113,7 +154,7 @@ def solve_and_certify(P_coeffs, tol=1e-13):
         r1, r2 = z[real_idx[k]].real, z[real_idx[k + 1]].real
         blocks.append([-(r1 + r2), r1 * r2])
 
-    blocks = np.array(blocks, dtype=np.float64)
+    blocks = _refine_blocks_c99(P_norm, np.array(blocks, dtype=np.float64))
     cert_upper_err = certify_blocks(P_norm, blocks)
     return {
         "blocks": blocks,
