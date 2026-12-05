@@ -74,14 +74,19 @@ def certify_blocks(P, blocks):
     S_arr = np.ascontiguousarray(b[:, 0], dtype=np.float64)
     P_arr = np.ascontiguousarray(b[:, 1], dtype=np.float64)
     return float(_LIB.certify_quadratic_factors(arr, len(arr) - 1, S_arr, P_arr, len(b)))
-def _num_gcd_poly(A, B, tol=1e-7):
-    """PGCD polynomial numérique pour la réduction des multiplicités (standard MPSolve/Arb)."""
+def _num_gcd_poly(A, B, tol=1e-8):
+    """PGCD polynomial numérique exact (standard MPSolve/Arb)."""
     a = np.asarray(A, dtype=np.float64) / A[0]
     b = np.asarray(B, dtype=np.float64) / B[0]
-    while len(b) > 1:
+    while len(b) > 0:
         _, r = np.polydiv(a, b)
-        r = np.trim_zeros(r, "f")
-        if len(r) == 0 or np.linalg.norm(r) < tol * np.linalg.norm(a):
+        # Supprime les coefficients négligeables en tête
+        idx = 0
+        scale = max(1.0, np.linalg.norm(a))
+        while idx < len(r) and abs(r[idx]) < tol * scale:
+            idx += 1
+        r = r[idx:]
+        if len(r) == 0 or np.linalg.norm(r) < tol * scale:
             break
         a, b = b, r / r[0]
     return a / a[0]
@@ -101,8 +106,11 @@ def _extract_square_free_roots(P_norm):
         if len(g) - 1 >= 1:
             sf, _ = np.polydiv(cur, g)
             sf = sf / sf[0]
-            res_sf = solve_and_certify_c99(sf, max_iter=800, tol=1e-15)
-            roots.extend(res_sf["roots"])
+            if len(sf) - 1 == 1:
+                roots.append(complex(-sf[1] / sf[0], 0.0))
+            else:
+                res_sf = solve_and_certify_c99(sf, max_iter=800, tol=1e-15)
+                roots.extend(res_sf["roots"])
             cur = g
         else:
             res_cur = solve_and_certify_c99(cur, max_iter=800, tol=1e-15)
