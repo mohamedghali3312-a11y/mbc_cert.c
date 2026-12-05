@@ -25,3 +25,8 @@ jobs:
         run: |
           pip install numpy pytest
           pytest -v
+      - name: Run Python-C99 certified bridge tests & benchmark
+        run: |
+          pip install numpy pytest
+          pytest -v
+          python benchmark.py
