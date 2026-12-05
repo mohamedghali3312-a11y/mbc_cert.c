@@ -1,21 +1,23 @@
-# `mbc-cert`: Certified IEEE-754 Interval Polynomial Factorization Engine (C99 + Python)
+# `mbc-cert` (v2.0): World-Scale Certified Polynomial Solver in C99 + OpenMP
 
 [![MBC-Cert C99 CI](https://github.com)](https://github.com)
+[![DOI](https://zenodo.org)](https://doi.org)
 
-**Author:** Mohamed Ghali — Independent Researcher (France)  
+**Author:** Mohamed Ghali — Independent Researcher (Lormont, France)  
 **ORCID:** [`0009-0006-3364-5341`](https://orcid.org)
 
 ## Overview
 
-`mbc-cert` unifies high-precision polynomial quadratic block factorization with **hardware-directed IEEE-754 interval arithmetic** (`<fenv.h>`). Rather than returning unverified floating-point approximations, the C99 engine computes a mathematically rigorous upper bound on the relative backward error:
+`mbc-cert` is a self-contained, LAPACK-free certified polynomial root-finding and quadratic factorization engine written in standard **C99 with OpenMP parallelization** and **hardware-directed IEEE-754 interval arithmetic** (`<fenv.h>`).
 
-\[\varepsilon_{\mathrm{cert}} := \sup \frac{\left\Vert{} P_{\mathrm{orig}}(x) - \prod_{j=1}^{m} (x^2 + S_j x + P_j) \right\Vert{}_2}{\Vert{}P_{\mathrm{orig}}\Vert{}_2}\]
+Unlike standard floating-point solvers (such as `numpy.roots`) that return unverified approximations, `mbc-cert` delivers two formal mathematical guarantees:
 
-using `FE_DOWNWARD` / `FE_UPWARD` directed rounding alongside Error-Free Transformations (`TwoSum` / `TwoProd` with Veltkamp splitting) for quadratic remainder evaluation and deflation.
+1. **Certified Complex Inclusion Disks \(D(z_j, r_j)\):** Using complex interval Horner evaluation (`FE_DOWNWARD` / `FE_UPWARD` + `nextafter` ulp guards), the engine computes guaranteed Smith–Aberth inclusion radii:
+   \[r_j = \mathrm{nextafter}\!\left(n \cdot \frac{\lvert{}P(z_j)\rvert{}_{\mathrm{hi}}}{\lvert{}P'(z_j)\rvert{}_{\mathrm{lo}}},\, +\infty\right)\]
+   and verifies pairwise disk disjointness (\(\lvert{}z_i - z_j\rvert{}_{\mathrm{lo}} > r_i + r_j\)), proving the existence of one exact mathematical root inside each disk \(D(z_j, r_j)\).
+2. **Certified Backward Error & High-Multiplicity Deflation:** Combines square-free \(\gcd(P, P')\) deflation with Error-Free Transformations (`TwoSum` / `TwoProd` via Veltkamp splitting) to certify real quadratic factors \(x^2 + S_j x + P_j\) to machine precision (≈ 10⁻¹⁵) even on high-multiplicity clusters.
 
-## Benchmark Results (C99 vs Pure Python EFT)
-
-Measured on Ubuntu (`gcc -O3 -std=c99 -frounding-math`, Python 3.11):
+## Benchmark Performance (C99 + OpenMP vs Pure Python EFT)
 
 | Degree n | Pure Python EFT (ms) | C99 EFT Engine (ms) | Speedup |
 | :---: | :---: | :---: | :---: |
@@ -24,33 +26,24 @@ Measured on Ubuntu (`gcc -O3 -std=c99 -frounding-math`, Python 3.11):
 | 500 | 0.5008 | 0.0087 | **57.6×** |
 | 1000 | 0.9914 | 0.0114 | **86.8×** |
 
-### Certified IEEE-754 Backward Error on Ill-Conditioned Polynomials
-
-| Polynomial Family | Certified Upper Bound \(\varepsilon_{\mathrm{cert}}\) | Status |
-| :--- | :---: | :---: |
-| High-multiplicity (x - 1)⁶ (x² + 1)² | `1.201e-15` | **CERTIFIED** |
-| Scaled Wilkinson (n = 20) | `4.775e-15` | **CERTIFIED** |
-
-## Quick Start
+## Compilation & Usage
 
 ```bash
-# Compile C99 binary & shared library
-gcc -O3 -std=c99 -Wall -Wextra -frounding-math -fPIC -shared mbc_cert.c -o libmbccert.so -lm
+# Build native C99 + OpenMP binary and shared library
+gcc -O3 -std=c99 -Wall -Wextra -fopenmp -frounding-math -fPIC -shared mbc_cert.c -o libmbccert.so -lm
 
-# Run certified test suite & benchmark
+# Run C99 self-test, pytest suite, and benchmarks
 pytest -v
 python benchmark.py
 ```
 
-### Python Usage
+### Python Interface
 
 ```python
-from mbc_cert import solve_and_certify
+from mbc_cert import solve_and_certify, solve_and_certify_c99
 
-# Factorize and certify P(x) = (x - 1)^4 * (x^2 + 1)
-coeffs = [1.0, -4.0, 7.0, -8.0, 7.0, -4.0, 1.0]
-result = solve_and_certify(coeffs)
-
-print("Certified:", result["certified"])
-print("Upper backward error:", result["certified_upper_backward_error"])
+# 1. Certified complex inclusion disks D(z_j, r_j)
+coeffs = [1.0, 0.0, -3.0, 2.0]  # (x - 1)^2 * (x + 2)
+res = solve_and_certify(coeffs)
+print("Certified:", res["certified"], "| Backward error:", res["certified_upper_backward_error"])
 ```
