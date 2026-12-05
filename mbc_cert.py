@@ -97,7 +97,7 @@ def _extract_square_free_roots(P_norm):
             if len(r) == 0:
                 break
             a, b = b, r / np.linalg.norm(r)
-        g = a / a[0] if (len(b) > 1 and np.linalg.norm(r) < 1e-6 * np.linalg.norm(a)) else np.array([1.0])
+        g = b / b[0] if (len(b) > 1 and np.linalg.norm(r) < 1e-6 * np.linalg.norm(a)) else np.array([1.0])
 
         if len(g) - 1 >= 1:
             sf, _ = np.polydiv(cur, g)
