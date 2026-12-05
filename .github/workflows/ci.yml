@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compile C99 engine & shared library
-        run: make all
+        run: |
+          gcc -O3 -std=c99 -Wall -Wextra -frounding-math -fPIC mbc_cert.c -o mbc_cert -lm
+          gcc -O3 -std=c99 -Wall -Wextra -frounding-math -fPIC -shared mbc_cert.c -o libmbccert.so -lm
       - name: Run certified IEEE-754 interval test
-        run: make test
+        run: ./mbc_cert
