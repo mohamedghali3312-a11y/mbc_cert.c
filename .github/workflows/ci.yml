@@ -17,3 +17,11 @@ jobs:
           gcc -O3 -std=c99 -Wall -Wextra -frounding-math -fPIC -shared mbc_cert.c -o libmbccert.so -lm
       - name: Run certified IEEE-754 interval test
         run: ./mbc_cert
+      - name: Set up Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Python-C99 certified bridge tests
+        run: |
+          pip install numpy pytest
+          pytest -v
