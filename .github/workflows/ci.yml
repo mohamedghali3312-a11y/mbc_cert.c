@@ -30,3 +30,7 @@ jobs:
           pip install numpy pytest
           pytest -v
           python benchmark.py
+      - name: Compile C99 + OpenMP engine & shared library
+        run: |
+          gcc -O3 -std=c99 -Wall -Wextra -fopenmp -frounding-math -fPIC mbc_cert.c -o mbc_cert -lm
+          gcc -O3 -std=c99 -Wall -Wextra -fopenmp -frounding-math -fPIC -shared mbc_cert.c -o libmbccert.so -lm
