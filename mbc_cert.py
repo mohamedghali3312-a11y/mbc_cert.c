@@ -74,51 +74,45 @@ def certify_blocks(P, blocks):
     S_arr = np.ascontiguousarray(b[:, 0], dtype=np.float64)
     P_arr = np.ascontiguousarray(b[:, 1], dtype=np.float64)
     return float(_LIB.certify_quadratic_factors(arr, len(arr) - 1, S_arr, P_arr, len(b)))
-def _refine_blocks_c99(P_norm, blocks, steps=50):
-    m = len(blocks)
-    norm_P = np.linalg.norm(P_norm)
-    for _ in range(steps):
-        prod = np.array([1.0], dtype=np.float64)
-        for S, P_val in blocks:
-            prod = np.convolve(prod, [1.0, S, P_val])
-        E = P_norm - prod
-        norm_E = np.linalg.norm(E)
-        if norm_E / norm_P < 1e-15:
+def _num_gcd_poly(A, B, tol=1e-7):
+    """PGCD polynomial numérique pour la réduction des multiplicités (standard MPSolve/Arb)."""
+    a = np.asarray(A, dtype=np.float64) / A[0]
+    b = np.asarray(B, dtype=np.float64) / B[0]
+    while len(b) > 1:
+        _, r = np.polydiv(a, b)
+        r = np.trim_zeros(r, "f")
+        if len(r) == 0 or np.linalg.norm(r) < tol * np.linalg.norm(a):
             break
-        improved = False
-        for j in range(m):
-            Qj = np.array([1.0], dtype=np.float64)
-            for k in range(m):
-                if k != j:
-                    Qj = np.convolve(Qj, [1.0, blocks[k, 0], blocks[k, 1]])
-            Sj, Pj = blocks[j]
-            Rj = np.array(c_poly_mod_quad_eft(E, Sj, Pj), dtype=np.float64)
-            c1 = np.array(c_poly_mod_quad_eft(np.append(Qj, 0.0), Sj, Pj), dtype=np.float64)
-            c0 = np.array(c_poly_mod_quad_eft(Qj, Sj, Pj), dtype=np.float64)
-            Jj = np.column_stack([c1, c0])
-            A = Jj.T @ Jj + 1e-16 * np.eye(2)
-            rhs = Jj.T @ Rj
-            try:
-                delta, _, _, _ = np.linalg.lstsq(A, rhs, rcond=1e-15)
-            except np.linalg.LinAlgError:
-                continue
-            step = 1.0
-            for _ in range(10):
-                cand = np.convolve(Qj, [1.0, Sj + step * delta[0], Pj + step * delta[1]])
-                cn = np.linalg.norm(P_norm - cand)
-                if np.isfinite(cn) and cn < norm_E:
-                    blocks[j] += step * delta
-                    norm_E = cn
-                    improved = True
-                    break
-                step *= 0.5
-        if not improved:
+        a, b = b, r / r[0]
+    return a / a[0]
+
+
+def _extract_square_free_roots(P_norm):
+    """Déflation récursive par PGCD(P, P') transformant toute racine multiple en racine simple."""
+    roots = []
+    cur = P_norm.copy()
+    while len(cur) - 1 >= 1:
+        deg = len(cur) - 1
+        if deg == 1:
+            roots.append(complex(-cur[1] / cur[0], 0.0))
             break
-    return blocks
+        dcur = np.polyder(cur)
+        g = _num_gcd_poly(cur, dcur)
+        if len(g) - 1 >= 1:
+            sf, _ = np.polydiv(cur, g)
+            sf = sf / sf[0]
+            res_sf = solve_and_certify_c99(sf, max_iter=800, tol=1e-15)
+            roots.extend(res_sf["roots"])
+            cur = g
+        else:
+            res_cur = solve_and_certify_c99(cur, max_iter=800, tol=1e-15)
+            roots.extend(res_cur["roots"])
+            break
+    return np.array(roots, dtype=np.complex128)
 
 
 def solve_and_certify(P_coeffs, tol=1e-13):
-    """Factorise P(x) en blocs quadratiques réels via C99 Aberth-Ehrlich + polissage EFT et certifie en IEEE-754."""
+    """Factorise P(x) (y compris hautes multiplicités) via C99 Aberth-Ehrlich + PGCD et certifie en IEEE-754."""
     P_orig = np.asarray(P_coeffs, dtype=np.float64)
     if len(P_orig) < 2 or abs(P_orig[0]) < 1e-15:
         raise ValueError("Coefficient dominant nul ou degré insuffisant.")
@@ -127,8 +121,9 @@ def solve_and_certify(P_coeffs, tol=1e-13):
     if is_odd:
         P_norm = np.append(P_norm, 0.0)
 
-    res_c = solve_and_certify_c99(P_norm, max_iter=1200, tol=1e-14)
-    z = res_c["roots"]
+    res_direct = solve_and_certify_c99(P_norm, max_iter=600, tol=1e-14)
+    z = res_direct["roots"] if res_direct["all_disks_disjoint"] else _extract_square_free_roots(P_norm)
+
     n = len(z)
     used = [False] * n
     blocks = []
@@ -136,7 +131,7 @@ def solve_and_certify(P_coeffs, tol=1e-13):
     for i in range(n):
         if used[i]:
             continue
-        if abs(z[i].imag) > 1e-2:
+        if abs(z[i].imag) > 1e-5:
             best_j, best_d = -1, np.inf
             target = np.conj(z[i])
             for j in range(i + 1, n):
@@ -154,13 +149,13 @@ def solve_and_certify(P_coeffs, tol=1e-13):
         r1, r2 = z[real_idx[k]].real, z[real_idx[k + 1]].real
         blocks.append([-(r1 + r2), r1 * r2])
 
-    blocks = _refine_blocks_c99(P_norm, np.array(blocks, dtype=np.float64))
+    blocks = np.array(blocks, dtype=np.float64)
     cert_upper_err = certify_blocks(P_norm, blocks)
     return {
         "blocks": blocks,
         "certified_upper_backward_error": cert_upper_err,
         "certified": bool(cert_upper_err <= tol * 100.0),
         "is_odd_degree": is_odd,
-        "max_disk_radius": res_c["max_disk_radius"],
-        "all_disks_disjoint": res_c["all_disks_disjoint"],
+        "max_disk_radius": res_direct["max_disk_radius"],
+        "all_disks_disjoint": res_direct["all_disks_disjoint"],
     }
