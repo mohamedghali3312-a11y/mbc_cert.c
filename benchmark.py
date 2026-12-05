@@ -45,13 +45,12 @@ def run_speed_benchmark():
     print("-" * 65)
 
     rng = np.random.default_rng(42)
-    for deg in:
+    for deg in (50, 200, 500, 1000):
         P = rng.standard_normal(deg + 1)
         P[0] = 1.0
         S, P_val = -1.25, 0.75
         repeats = 200 if deg <= 200 else 100
 
-        # Warm-up
         c_poly_mod_quad_eft(P, S, P_val)
 
         t0 = time.perf_counter()
