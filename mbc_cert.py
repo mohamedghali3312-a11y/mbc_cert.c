@@ -74,26 +74,8 @@ def certify_blocks(P, blocks):
     S_arr = np.ascontiguousarray(b[:, 0], dtype=np.float64)
     P_arr = np.ascontiguousarray(b[:, 1], dtype=np.float64)
     return float(_LIB.certify_quadratic_factors(arr, len(arr) - 1, S_arr, P_arr, len(b)))
-def _num_gcd_poly(A, B, tol=1e-8):
-    """PGCD polynomial numérique exact (standard MPSolve/Arb)."""
-    a = np.asarray(A, dtype=np.float64) / A[0]
-    b = np.asarray(B, dtype=np.float64) / B[0]
-    while len(b) > 0:
-        _, r = np.polydiv(a, b)
-        # Supprime les coefficients négligeables en tête
-        idx = 0
-        scale = max(1.0, np.linalg.norm(a))
-        while idx < len(r) and abs(r[idx]) < tol * scale:
-            idx += 1
-        r = r[idx:]
-        if len(r) == 0 or np.linalg.norm(r) < tol * scale:
-            break
-        a, b = b, r / r[0]
-    return a / a[0]
-
-
 def _extract_square_free_roots(P_norm):
-    """Déflation récursive par PGCD(P, P') transformant toute racine multiple en racine simple."""
+    """Extraction exacte des racines multiples par déflation récursive PGCD(P, P') + polissage Newton."""
     roots = []
     cur = P_norm.copy()
     while len(cur) - 1 >= 1:
@@ -102,7 +84,21 @@ def _extract_square_free_roots(P_norm):
             roots.append(complex(-cur[1] / cur[0], 0.0))
             break
         dcur = np.polyder(cur)
-        g = _num_gcd_poly(cur, dcur)
+        a, b = cur / np.linalg.norm(cur), dcur / np.linalg.norm(dcur)
+        r = np.array([1.0])
+        while len(b) > 1:
+            _, r = np.polydiv(a, b)
+            if np.linalg.norm(r) < 1e-6 * np.linalg.norm(a):
+                break
+            idx = 0
+            while idx < len(r) and abs(r[idx]) < 1e-9:
+                idx += 1
+            r = r[idx:]
+            if len(r) == 0:
+                break
+            a, b = b, r / np.linalg.norm(r)
+        g = a / a[0] if (len(b) > 1 and np.linalg.norm(r) < 1e-6 * np.linalg.norm(a)) else np.array([1.0])
+
         if len(g) - 1 >= 1:
             sf, _ = np.polydiv(cur, g)
             sf = sf / sf[0]
@@ -116,7 +112,21 @@ def _extract_square_free_roots(P_norm):
             res_cur = solve_and_certify_c99(cur, max_iter=800, tol=1e-15)
             roots.extend(res_cur["roots"])
             break
-    return np.array(roots, dtype=np.complex128)
+
+    unique_r = []
+    for z0 in roots:
+        if all(abs(z0 - u) > 1e-4 for u in unique_r):
+            unique_r.append(z0)
+    sf_full = np.poly(unique_r).real
+    sf_full = sf_full / sf_full[0]
+    res_clean = solve_and_certify_c99(sf_full, max_iter=500, tol=1e-15)
+    clean_roots = res_clean["roots"]
+
+    final_roots = []
+    for z0 in roots:
+        best = min(clean_roots, key=lambda c: abs(c - z0))
+        final_roots.append(best)
+    return np.array(final_roots, dtype=np.complex128)
 
 
 def solve_and_certify(P_coeffs, tol=1e-13):
