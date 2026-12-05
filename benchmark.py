@@ -87,3 +87,24 @@ def run_certification_benchmark():
 if __name__ == "__main__":
     run_speed_benchmark()
     run_certification_benchmark()
+def run_world_scale_duel():
+    from mbc_cert import solve_and_certify_c99
+    print("\n=== 3. DUEL MONDIAL : mbc-cert C99+OpenMP vs numpy.roots (LAPACK) ===")
+    print(f"{'Degré n':<10} | {'numpy.roots (ms)':<18} | {'mbc-cert C99 (ms)':<18} | {'Rayon Disque Cert.':<20}")
+    print("-" * 74)
+
+    for deg in (32, 64, 128, 256):
+        angles = np.linspace(0.05, np.pi - 0.05, deg // 2)
+        radii = 0.8 + 0.4 * np.sin(3.0 * angles)
+        z_true = np.concatenate([radii * np.exp(1j * angles), radii * np.exp(-1j * angles)])
+        coeffs = np.poly(z_true).real
+
+        t0 = time.perf_counter()
+        _ = np.roots(coeffs)
+        t_np = (time.perf_counter() - t0) * 1000.0
+
+        t0 = time.perf_counter()
+        res = solve_and_certify_c99(coeffs, max_iter=500, tol=1e-14)
+        t_c99 = (time.perf_counter() - t0) * 1000.0
+
+        print(f"{deg:<10} | {t_np:<18.3f} | {t_c99:<18.3f} | {res['max_disk_radius']:<20.3e}")
